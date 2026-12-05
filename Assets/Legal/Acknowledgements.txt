@@ -1,0 +1,20 @@
+Thump: licences and acknowledgements
+====================================
+
+Thump is licensed under the MIT License. It contains and references:
+
+1. Thump (MIT License)
+   Copyright (c) 2026 Dinanath Dash
+   Full text: Thump-LICENSE.txt
+
+2. nocnoc (MIT License)
+   Copyright (c) rayinclay / shaircast
+   Repository: https://github.com/shaircast/nocnoc
+   Referenced Commit: 00b283c2dbab1c975eca07cccbc4d147686db3b2 (Release v1.0.3)
+   Thump references low-level Apple Silicon SPU HID parameters discovered and
+   documented by nocnoc:
+   - Hardware driver identifiers: AppleSPUHIDDevice, AppleSPUHIDDriver
+   - Vendor Usage Page: 0xFF00, Accelerometer Usage ID: 3
+   - IMU Report packet byte length (22) and payload byte offsets (6, 10, 14)
+
+Source code: https://gitlab.com/droppyformac1/droplets/-/tree/main/droplets/thump

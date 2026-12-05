@@ -24,7 +24,8 @@ let package = Package(
             dependencies: [
                 "Thump",
                 .product(name: "DroppyKitHarness", package: "droppykit")
-            ]
+            ],
+            exclude: ["Scripts"]
         ),
         .testTarget(
             name: "ThumpTests",

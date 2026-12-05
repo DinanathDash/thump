@@ -42,10 +42,10 @@ If you'd like to test Thump locally before it's officially approved on the Dropp
 - Droppy 15.3.0 or newer
 - A MacBook with a built-in accelerometer
 
-## Acknowledgements
+## Notices
 
-Thump references reverse-engineered Apple Silicon SPU HID parameters from the open-source project [nocnoc](https://github.com/shaircast/nocnoc) at commit `00b283c2dbab1c975eca07cccbc4d147686db3b2`. For full details, see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
+Thump references reverse-engineered Apple Silicon SPU HID parameters from the open-source project [nocnoc](https://github.com/shaircast/nocnoc) at commit `00b283c2dbab1c975eca07cccbc4d147686db3b2`. For full details, see [NOTICE.md](NOTICE.md).
 
 ## License
 
-Thump is open-source software licensed under the MIT License. See the `LICENSE` file for more details.
+Thump is open-source software licensed under the MIT License. See [LICENSE](LICENSE) for more details.

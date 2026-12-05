@@ -1,4 +1,6 @@
-# Acknowledgements
+# Notices
+
+Thump is licensed under the MIT License: see [LICENSE](LICENSE).
 
 This project references low-level Apple Silicon SPU HID parameters discovered and documented by the following open-source project:
 
