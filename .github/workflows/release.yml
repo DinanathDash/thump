@@ -25,6 +25,11 @@ jobs:
           python3 -c "
           import os, sys, re, json
 
+          with open('droplet.json', 'r') as f:
+              droplet_data = json.load(f)
+          droplet_name = droplet_data.get('name', 'Thump').strip()
+          manifest_version = droplet_data.get('version', '').strip()
+
           with open('CHANGELOG.md', 'r') as f:
               content = f.read()
 
@@ -38,26 +43,60 @@ jobs:
           title = (match.group(2) or '').strip()
           notes = match.group(3).strip()
 
-          # Cross-validate with droplet.json if present
-          if os.path.exists('droplet.json'):
-              with open('droplet.json', 'r') as f:
-                  droplet_data = json.load(f)
-                  manifest_version = droplet_data.get('version', '').strip()
-                  if manifest_version and manifest_version != version:
-                      print(f'Warning: CHANGELOG version ({version}) does not match droplet.json version ({manifest_version})')
+          if manifest_version and manifest_version != version:
+              print(f'Warning: CHANGELOG version ({version}) does not match droplet.json version ({manifest_version})')
 
           release_name = f'v{version} - {title}' if title else f'v{version}'
           if not notes:
               notes = f'Release v{version}'
 
-          with open('release_notes.md', 'w') as f:
+          with open('/tmp/release_notes.md', 'w') as f:
               f.write(notes + '\n')
 
           with open(os.environ['GITHUB_ENV'], 'a') as env_file:
               env_file.write(f'version={version}\n')
               env_file.write(f'title={title}\n')
               env_file.write(f'release_name={release_name}\n')
+              env_file.write(f'droplet_name={droplet_name}\n')
           "
+
+      - name: Setup DroppyKit CLI
+        run: |
+          git clone --depth 1 https://gitlab.com/droppyformac1/droppykit.git ../droppykit
+          chmod +x ../droppykit/Scripts/droppykit
+          echo "$(cd ../droppykit/Scripts && pwd)" >> $GITHUB_PATH
+
+      - name: Run Tests
+        run: |
+          swift package resolve
+          find .build -name "SegmentedPicker.swift" -exec sed -i '' 's/\.pickerStyle(\.tabs)/\.pickerStyle(\.segmented)/g' {} + 2>/dev/null || true
+          swift test
+
+      - name: Build Droplet
+        run: |
+          # Patch unreleased SDK API in DroppyKit so it compiles on macOS 26 runners
+          sed -i '' 's/\.pickerStyle(\.tabs)/\.pickerStyle(\.segmented)/g' ../droppykit/Sources/DroppyKit/DesignSystem/SegmentedPicker.swift
+
+          # Inject pre-compilation checkout patch into build-droplet.sh
+          python3 -c "
+          with open('../droppykit/Scripts/build-droplet.sh', 'r') as f:
+              lines = f.readlines()
+          for idx, line in enumerate(lines):
+              if 'for slice in \$SLICES; do' in line and idx > 200:
+                  patch = '''    swift package --scratch-path \"\$BUILD_ROOT/droplet-\$slice\" resolve 2>/dev/null || true\n    find \"\$BUILD_ROOT/droplet-\$slice\" -name \"SegmentedPicker.swift\" -exec sed -i '' 's/\\\\.pickerStyle(\\\\.tabs)/\\\\.pickerStyle(\\\\.segmented)/g' {} + 2>/dev/null || true\n'''
+                  lines.insert(idx + 1, patch)
+                  break
+          for idx, line in enumerate(lines):
+              if idx > 250 and line.strip() == '>/dev/null':
+                  lines[idx] = ''
+                  break
+          with open('../droppykit/Scripts/build-droplet.sh', 'w') as f:
+              f.writelines(lines)
+          "
+          droppykit build
+
+      - name: Validate Droplet
+        run: droppykit validate --no-lint
 
       - name: Push Git Tag
         run: |
@@ -70,35 +109,20 @@ jobs:
             echo "Tag v${{ env.version }} already exists on remote."
           else
             echo "Creating and pushing tag v${{ env.version }}..."
-            git tag -f "v${{ env.version }}"
+            git tag "v${{ env.version }}"
             git push origin "v${{ env.version }}"
           fi
-
-      - name: Setup DroppyKit CLI
-        run: |
-          git clone --depth 1 https://gitlab.com/droppyformac1/droppykit.git ../droppykit
-          chmod +x ../droppykit/Scripts/droppykit
-          echo "$(cd ../droppykit/Scripts && pwd)" >> $GITHUB_PATH
-
-      - name: Run Tests
-        run: swift test
-
-      - name: Build Droplet
-        run: droppykit build
-
-      - name: Validate Droplet
-        run: droppykit validate --no-lint
 
       - name: Create ZIP Archive
         run: |
           cd .build
-          zip -r -y Thump.zip Thump.droplet
+          zip -r -y "${{ env.droplet_name }}.zip" "${{ env.droplet_name }}.droplet"
 
       - name: Upload Droplet Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Thump
-          path: .build/Thump.zip
+          name: ${{ env.droplet_name }}
+          path: .build/${{ env.droplet_name }}.zip
           if-no-files-found: error
 
       - name: Release to GitHub
@@ -106,7 +130,7 @@ jobs:
         with:
           tag_name: v${{ env.version }}
           name: ${{ env.release_name }}
-          body_path: release_notes.md
+          body_path: /tmp/release_notes.md
           files: |
-            .build/Thump.zip
+            .build/${{ env.droplet_name }}.zip
           token: ${{ secrets.GITHUB_TOKEN }}
