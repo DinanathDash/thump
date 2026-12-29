@@ -58,7 +58,7 @@ public final class ThumpDroplet: NSObject, ObservableObject, Droplet, HUDPresent
     }
 
     var isSensorAvailable: Bool {
-        ThumpAccelerometerService.isHardwareAvailable
+        detector?.accelService.available() ?? ThumpAccelerometerService.isHardwareAvailable
     }
 
     static func tapLabel(for taps: Int) -> String {
