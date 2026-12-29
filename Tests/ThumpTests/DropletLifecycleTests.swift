@@ -168,7 +168,7 @@ struct DropletLifecycleTests {
         let triggerJSON = try await droplet.performMCPTool(named: "trigger_tap_action", argumentsJSON: #"{"taps": 2}"#)
         #expect(triggerJSON.contains("\"status\" : \"triggered\""))
         #expect(triggerJSON.contains("2"))
-        #expect(recorder.currentHUD?.accessibilityLabel == "Thump: 2 taps")
+        #expect(recorder.currentHUD?.accessibilityLabel == "Thump: Lock screen")
 
         // 5. get_calibration_profile
         let profileJSON = try await droplet.performMCPTool(named: "get_calibration_profile", argumentsJSON: "{}")

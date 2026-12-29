@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Thread-safe rotating file logger and diagnostic exporter for Thump.
-/// Writes entries to ~/Library/Logs/Thump/thump.log and /tmp/thump.log.
+/// Writes entries to ~/Library/Logs/Thump/thump.log.
 public final class ThumpLogger: @unchecked Sendable {
     public static let shared = ThumpLogger()
 
@@ -72,30 +72,10 @@ public final class ThumpLogger: @unchecked Sendable {
             guard let self else { return }
             let formattedDate = self.dateFormatter.string(from: now)
             let line = "[\(formattedDate)] [Thump] \(message)\n"
-            
-            // Console / stderr output
-            fputs(line, stderr)
             NSLog("[Thump] %@", message)
 
             guard let data = line.data(using: .utf8) else { return }
             self.write(data)
-
-            // Mirror to /tmp/thump.log capped at 1 MB for quick terminal inspection
-            let tmpURL = URL(fileURLWithPath: "/tmp/thump.log")
-            let fm = FileManager.default
-            if fm.fileExists(atPath: tmpURL.path) {
-                let tmpSize = ((try? fm.attributesOfItem(atPath: tmpURL.path)[.size]) as? UInt64) ?? 0
-                if tmpSize > 1024 * 1024 {
-                    try? fm.removeItem(at: tmpURL)
-                    try? data.write(to: tmpURL)
-                } else if let handle = try? FileHandle(forWritingTo: tmpURL) {
-                    handle.seekToEndOfFile()
-                    handle.write(data)
-                    try? handle.close()
-                }
-            } else {
-                try? data.write(to: tmpURL)
-            }
         }
     }
 
@@ -288,30 +268,59 @@ public enum ThumpLogExporter {
         }
 
         let dateString = dateFormatter.string(from: date)
-        let archiveName = "Thump-Logs-\(dateString)-\(UUID().uuidString.prefix(8)).zip"
-        let archiveURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(archiveName)
-
-        if fileManager.fileExists(atPath: archiveURL.path) {
-            try? fileManager.removeItem(at: archiveURL)
-        }
+        let uniqueSuffix = UUID().uuidString.prefix(8)
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+        let archiveName = "Thump-Logs-\(dateString)-\(uniqueSuffix).zip"
+        let archiveURL = tempDir.appendingPathComponent(archiveName)
+        let stagingURL = tempDir.appendingPathComponent(".staging-\(uniqueSuffix).zip")
 
         // Foundation zips the directory directly via coordinated read "for uploading",
         // eliminating child processes and avoiding interactive stdin prompts.
-        try await Task.detached(priority: .utility) {
-            var coordinationError: NSError?
-            var copyError: Error?
-            NSFileCoordinator().coordinate(readingItemAt: directory, options: .forUploading, error: &coordinationError) { zipURL in
-                do {
-                    if FileManager.default.fileExists(atPath: archiveURL.path) {
-                        try? FileManager.default.removeItem(at: archiveURL)
+        do {
+            try await Task.detached(priority: .utility) {
+                defer {
+                    if FileManager.default.fileExists(atPath: stagingURL.path) {
+                        try? FileManager.default.removeItem(at: stagingURL)
                     }
-                    try FileManager.default.copyItem(at: zipURL, to: archiveURL)
-                } catch {
-                    copyError = error
                 }
+
+                var coordinationError: NSError?
+                var copyError: Error?
+                NSFileCoordinator().coordinate(readingItemAt: directory, options: .forUploading, error: &coordinationError) { zipURL in
+                    do {
+                        let fm = FileManager.default
+                        if fm.fileExists(atPath: stagingURL.path) {
+                            try fm.removeItem(at: stagingURL)
+                        }
+                        try fm.copyItem(at: zipURL, to: stagingURL)
+                    } catch {
+                        copyError = error
+                    }
+                }
+                if let error = coordinationError ?? copyError { throw error }
+                try Task.checkCancellation()
+
+                let attrs = try FileManager.default.attributesOfItem(atPath: stagingURL.path)
+                let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+                guard fileSize > 0 else {
+                    throw ThumpLogExporterError.exportFailed("Zip archive was empty.")
+                }
+
+                // POSIX rename() on the same directory atomically publishes the completed archive.
+                if rename(stagingURL.path, archiveURL.path) != 0 {
+                    let err = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    throw ThumpLogExporterError.exportFailed(err.localizedDescription)
+                }
+            }.value
+        } catch {
+            if fileManager.fileExists(atPath: stagingURL.path) {
+                try? fileManager.removeItem(at: stagingURL)
             }
-            if let error = coordinationError ?? copyError { throw error }
-        }.value
+            if fileManager.fileExists(atPath: archiveURL.path) {
+                try? fileManager.removeItem(at: archiveURL)
+            }
+            throw error
+        }
 
         guard fileManager.fileExists(atPath: archiveURL.path) else {
             throw ThumpLogExporterError.exportFailed("Zip archive was not created.")

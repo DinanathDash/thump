@@ -39,9 +39,17 @@ public final class ThumpKnockDetector {
     private var consecutiveElevatedSamples: Int = 0
 
     /// Rolling window of recent jerk samples to estimate body tremor / micro-sway on lap.
-    private var rollingJerkSway: [Double] = []
+    private static let swayWindowSize = 80
+    private var rollingJerkSway: [Double] = Array(repeating: 0.0, count: 80)
+    private var swayWriteIndex: Int = 0
+    private var swaySampleCount: Int = 0
+    private var swaySum: Double = 0.0
     public private(set) var detectedSurfaceState: String = "DESK"
     private var lastSurfaceLogTime: TimeInterval = 0.0
+
+    // Throttled typing check cache (CoreGraphics HID query at 60Hz instead of 1000Hz)
+    private var lastTypingCheckTime: TimeInterval = -1.0
+    private var cachedIsTypingActive: Bool = false
 
     // MARK: - Lifecycle
 
@@ -61,9 +69,14 @@ public final class ThumpKnockDetector {
         macroscopicMotionLockoutUntil = 0.0
         lastLoggedPeakTime = 0.0
         consecutiveElevatedSamples = 0
-        rollingJerkSway.removeAll()
+        for i in 0..<Self.swayWindowSize { rollingJerkSway[i] = 0.0 }
+        swayWriteIndex = 0
+        swaySampleCount = 0
+        swaySum = 0.0
         detectedSurfaceState = "DESK"
         lastSurfaceLogTime = 0.0
+        lastTypingCheckTime = -1.0
+        cachedIsTypingActive = false
         isTypingOverride = nil
     }
 
@@ -91,6 +104,9 @@ public final class ThumpKnockDetector {
         if now < referenceGravityTimestamp {
             referenceGravityTimestamp = now
         }
+        if now < lastTypingCheckTime {
+            lastTypingCheckTime = -1.0
+        }
         if macroscopicMotionLockoutUntil > now + 5.0 {
             macroscopicMotionLockoutUntil = 0.0
         }
@@ -117,12 +133,18 @@ public final class ThumpKnockDetector {
         let jerkMagnitude = simd_length(delta)
         let dynamicMagnitude = simd_length(dynamicHighPass)
 
-        // Rolling sway / tremor variance tracking (sliding window of 80 samples ~0.8s)
-        rollingJerkSway.append(jerkMagnitude)
-        if rollingJerkSway.count > 80 {
-            rollingJerkSway.removeFirst()
+        // Rolling sway / tremor variance tracking (O(1) ring buffer of 80 samples ~0.8s)
+        if swaySampleCount < Self.swayWindowSize {
+            swaySum += jerkMagnitude
+            rollingJerkSway[swayWriteIndex] = jerkMagnitude
+            swaySampleCount += 1
+        } else {
+            swaySum -= rollingJerkSway[swayWriteIndex]
+            rollingJerkSway[swayWriteIndex] = jerkMagnitude
+            swaySum += jerkMagnitude
         }
-        let avgSway = rollingJerkSway.reduce(0, +) / Double(max(rollingJerkSway.count, 1))
+        swayWriteIndex = (swayWriteIndex + 1) % Self.swayWindowSize
+        let avgSway = swaySum / Double(max(swaySampleCount, 1))
 
         // Chassis pitch incline (degrees): negative values indicate backward tilt toward user
         let pitchRadians = atan2(-baselineGravity.y, sqrt(baselineGravity.x * baselineGravity.x + baselineGravity.z * baselineGravity.z))
@@ -222,11 +244,18 @@ public final class ThumpKnockDetector {
             }
         } else {
             #if os(macOS)
-            let sKey1 = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
-            let sKey2 = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
-            let sFlags = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged)
-            let validKeyTimes = [sKey1, sKey2, sFlags].filter { $0 >= 0.0 }
-            if let minKeyTime = validKeyTimes.min(), minKeyTime < 0.38 {
+            if lastTypingCheckTime < 0 || (now - lastTypingCheckTime >= 0.016) {
+                lastTypingCheckTime = now
+                let sKey1 = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+                let sKey2 = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+                let sFlags = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged)
+                var minKeyTime = Double.infinity
+                if sKey1 >= 0.0, sKey1 < minKeyTime { minKeyTime = sKey1 }
+                if sKey2 >= 0.0, sKey2 < minKeyTime { minKeyTime = sKey2 }
+                if sFlags >= 0.0, sFlags < minKeyTime { minKeyTime = sFlags }
+                cachedIsTypingActive = (minKeyTime < 0.38)
+            }
+            if cachedIsTypingActive {
                 isTypingActive = true
                 macroscopicMotionLockoutUntil = max(macroscopicMotionLockoutUntil, now + 0.15)
                 // Immediately purge any in-progress tap sequence so typing cannot form or trigger an action

@@ -16,6 +16,7 @@ public final class ThumpDetector: ObservableObject {
     
     private var isStarted = false
     public var onThumpDetected: ((String) -> Void)?
+    public var onTapActionExecuted: ((Int, ThumpActionType) -> Void)?
     public var onStateChange: ((Bool) -> Void)?
     
     // Detection Objects
@@ -38,7 +39,8 @@ public final class ThumpDetector: ObservableObject {
         var visualizationCount: Int = 0
         var isAppActive: Bool = true
         var lastPublish: TimeInterval = 0
-        var pendingSamples: [Double] = []
+        var pendingMax: Double = 0
+        var hasPendingSample: Bool = false
     }
     private let config = ThreadSafeConfig()
     
@@ -57,7 +59,8 @@ public final class ThumpDetector: ObservableObject {
         config.isVisualizationActive = (config.visualizationCount > 0) && config.isAppActive
         let current = config.isVisualizationActive
         if !current {
-            config.pendingSamples.removeAll(keepingCapacity: false)
+            config.pendingMax = 0
+            config.hasPendingSample = false
         }
         config.lock.unlock()
         
@@ -111,7 +114,7 @@ public final class ThumpDetector: ObservableObject {
         self.knockDetector = knockDetector
         
         config.lock.lock()
-        config.isAppActive = true
+        config.isAppActive = NSApplication.shared.isActive
         config.lock.unlock()
 
         updateCache()
@@ -168,8 +171,13 @@ public final class ThumpDetector: ObservableObject {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
+        config.lock.lock()
+        let threshold = config.threshold
+        let groupingWindow = config.groupingWindow
+        let cooldown = config.cooldown
+        config.lock.unlock()
         ThumpLogger.log(String(format: "[DETECTOR] start() called. Config: threshold=%.4f, window=%.2fs, cooldown=%.3fs",
-              config.threshold, config.groupingWindow, config.cooldown))
+              threshold, groupingWindow, cooldown))
         
         if tryStartAccelerometer() {
             ThumpLogger.log("[DETECTOR] Accelerometer started successfully.")
@@ -183,6 +191,7 @@ public final class ThumpDetector: ObservableObject {
         ThumpLogger.log("[ERROR] Accelerometer failed to start.")
         host.log.error("ThumpDetector: Failed to start Accelerometer.")
         isStarted = false
+        isUsingAccelerometer = false
         isListening = false
         onStateChange?(false)
     }
@@ -190,7 +199,14 @@ public final class ThumpDetector: ObservableObject {
     public func stop() {
         ThumpLogger.log("[DETECTOR] stop() called.")
         isStarted = false
+        isUsingAccelerometer = false
         isListening = false
+        knockDetector.onWaveformSample = nil
+        accelService.onSample = nil
+        config.lock.lock()
+        config.pendingMax = 0
+        config.hasPendingSample = false
+        config.lock.unlock()
         onStateChange?(false)
         accelService.stop()
     }
@@ -205,6 +221,10 @@ public final class ThumpDetector: ObservableObject {
             let taps = min(count, 4)
             if let label = actionRunner.executeAction(forTaps: taps) {
                 ThumpLogger.log("[ACTION] Action successfully executed. Label: '\(label)'. Presenting Live Activity HUD.")
+                let raw = host.preferences.value(forKey: "thump.actionType.\(taps)", default: ThumpActionType.none.rawValue)
+                if let actionType = ThumpActionType(rawValue: raw), actionType != .none {
+                    onTapActionExecuted?(taps, actionType)
+                }
                 onThumpDetected?(label)
             } else {
                 ThumpLogger.log("[WARN] executeAction returned nil for \(taps) taps (action is None or action execution failed).")
@@ -227,19 +247,23 @@ public final class ThumpDetector: ObservableObject {
                 return
             }
             
-            self.config.pendingSamples.append(sample)
+            if !self.config.hasPendingSample || sample > self.config.pendingMax {
+                self.config.pendingMax = sample
+                self.config.hasPendingSample = true
+            }
             let now = ProcessInfo.processInfo.systemUptime
-            var samplesToPublish: [Double]? = nil
-            if now - self.config.lastPublish > 0.016 { // Downsample to ~60 FPS
-                samplesToPublish = self.config.pendingSamples
-                self.config.pendingSamples.removeAll(keepingCapacity: true)
+            var maxSampleToPublish: Double? = nil
+            if now - self.config.lastPublish > 0.016, self.config.hasPendingSample { // Downsample to ~60 FPS
+                maxSampleToPublish = self.config.pendingMax
+                self.config.pendingMax = 0
+                self.config.hasPendingSample = false
                 self.config.lastPublish = now
             }
             self.config.lock.unlock()
             
-            if let newSamples = samplesToPublish, !newSamples.isEmpty {
-                let maxSample = newSamples.max() ?? 0.0
-                DispatchQueue.main.async {
+            if let maxSample = maxSampleToPublish {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
                     self.waveformData = maxSample
                     self.waveformHistory.append(maxSample)
                     if self.waveformHistory.count > 120 {
@@ -268,8 +292,8 @@ public final class ThumpDetector: ObservableObject {
                 now: sample.timestamp,
                 surfaceProfile: p
             ) {
-                Task { @MainActor in
-                    self.commitTaps(count: pattern)
+                Task { @MainActor [weak self] in
+                    self?.commitTaps(count: pattern)
                 }
             }
         }

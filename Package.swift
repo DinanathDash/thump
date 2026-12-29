@@ -12,12 +12,13 @@ let package = Package(
         .library(name: "Thump", type: .dynamic, targets: ["Thump"])
     ],
     dependencies: [
-        .package(url: "https://gitlab.com/droppyformac1/droppykit.git", from: "1.23.0")
+        .package(url: "https://gitlab.com/droppyformac1/droppykit.git", from: "1.36.0")
     ],
     targets: [
         .target(
             name: "Thump",
-            dependencies: [.product(name: "DroppyKit", package: "droppykit")]
+            dependencies: [.product(name: "DroppyKit", package: "droppykit")],
+            exclude: ["Localizable.xcstrings"]
         ),
         .executableTarget(
             name: "ThumpHarness",

@@ -1,4 +1,5 @@
 import Foundation
+import DroppyKit
 
 /// Defines the environmental operating surface profile for Thump chassis tap detection.
 public enum ThumpSurfaceProfile: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -17,6 +18,25 @@ public enum ThumpSurfaceProfile: String, CaseIterable, Identifiable, Codable, Se
         case .lap:
             return "On Lap (Soft)"
         }
+    }
+
+    public var localizedDisplayName: String {
+        String(dropletLocalized: displayName)
+    }
+
+    public var shortDisplayName: String {
+        switch self {
+        case .dynamic:
+            return "Dynamic"
+        case .desk:
+            return "Desk"
+        case .lap:
+            return "Lap"
+        }
+    }
+
+    public var localizedShortDisplayName: String {
+        String(dropletLocalized: shortDisplayName)
     }
 
     public var iconName: String {
@@ -39,6 +59,10 @@ public enum ThumpSurfaceProfile: String, CaseIterable, Identifiable, Codable, Se
         case .lap:
             return "Boosts sensitivity to capture taps softened by lap clothing, legs, or soft furniture."
         }
+    }
+
+    public var localizedSummaryDescription: String {
+        String(dropletLocalized: summaryDescription)
     }
 
     public var defaultThreshold: Double {

@@ -14,16 +14,25 @@ struct ThumpSettingsPane: View {
     var body: some View {
         let _ = redrawCounter
         DropletSettingsPane {
-            let available = ThumpAccelerometerService().available()
+            let available = droplet.isSensorAvailable
             let hasCalibrated = droplet.host?.preferences.value(forKey: "thump.hasCalibrated", default: false) ?? false
 
-            DropletSettingsSection(header: { Text("Calibration") }) {
+            DropletSettingsSection(header: { DropletText("Calibration") }) {
                 DropletSettingsCard {
                     if available {
-                        DropletToggleRow(title: "Enable thump", isOn: Binding(
+                        DropletToggleRow(title: String(dropletLocalized: "Enable thump"), isOn: Binding(
                             get: { droplet.isListening },
                             set: { if $0 { droplet.detector?.start() } else { droplet.detector?.stop() } }
                         ))
+
+                        DropletControlRow(
+                            title: String(dropletLocalized: "Toggle shortcut"),
+                            infoTip: String(dropletLocalized: "Set it on Droppy's Shortcuts page.")
+                        ) {
+                            Button(droplet.shortcutLabel) {
+                                _ = droplet.host?.workspace.openShortcuts()
+                            }
+                        }
                     } else {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -31,9 +40,9 @@ struct ThumpSettingsPane: View {
                                 .font(.body)
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Chassis Accelerometer Unavailable")
+                                DropletText("Chassis Accelerometer Unavailable")
                                     .font(.subheadline.weight(.semibold))
-                                Text("This Mac does not have a supported Apple Silicon internal accelerometer (Apple SPU). Thump requires hardware motion sensors to detect chassis taps.")
+                                DropletText("This Mac does not have a supported Apple Silicon internal accelerometer (Apple SPU). Thump requires hardware motion sensors to detect chassis taps.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -43,7 +52,7 @@ struct ThumpSettingsPane: View {
                     
                     if droplet.isListening {
                         VStack(alignment: .leading, spacing: DroppySpacing.sm) {
-                            Text("Live sensor activity")
+                            DropletText("Live sensor activity")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             
@@ -52,7 +61,7 @@ struct ThumpSettingsPane: View {
                                     if let detector = droplet.detector {
                                         LiveSensorView(detector: detector)
                                     } else {
-                                        Text("Sensor inactive")
+                                        DropletText("Sensor inactive")
                                             .foregroundStyle(.secondary)
                                     }
                                     
@@ -65,11 +74,11 @@ struct ThumpSettingsPane: View {
                                     let cooldown = droplet.host?.preferences.value(forKey: "thump.cooldown", default: activeProfile.defaultCooldown) ?? activeProfile.defaultCooldown
                                     
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("Profile: \(activeProfile.displayName)")
-                                        Text("Sensitivity: \(Int(round(sensitivity * 100)))%")
-                                        Text("Threshold: \(String(format: "%.3f", effectiveThreshold))")
-                                        Text("Window: \(String(format: "%.2f s", groupingWindow))")
-                                        Text("Cooldown: \(String(format: "%.2f s", cooldown))")
+                                        Text(String(format: String(dropletLocalized: "Profile: %@"), activeProfile.localizedDisplayName))
+                                        Text(String(format: String(dropletLocalized: "Sensitivity: %lld%%"), Int(round(sensitivity * 100))))
+                                        Text(String(format: String(dropletLocalized: "Threshold: %.3f"), effectiveThreshold))
+                                        Text(String(format: String(dropletLocalized: "Window: %.2f s"), groupingWindow))
+                                        Text(String(format: String(dropletLocalized: "Cooldown: %.2f s"), cooldown))
                                     }
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
@@ -89,24 +98,23 @@ struct ThumpSettingsPane: View {
                                                 .font(.system(size: 20, weight: .medium))
                                                 .foregroundStyle(.secondary)
 
-                                            Text("Calibration Required")
+                                            DropletText("Calibration Required")
                                                 .font(.subheadline.weight(.semibold))
 
-                                            Text("Calibrate sensor to detect taps accurately on this Mac.")
+                                            DropletText("Calibrate sensor to detect taps accurately on this Mac.")
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                                 .multilineTextAlignment(.center)
                                                 .padding(.horizontal, 20)
 
-                                            Button("Start Calibration Wizard") {
+                                            Button(String(dropletLocalized: "Start Calibration Wizard")) {
                                                 if let opener = opener {
-                                                    opener(page: "calibration", title: "Calibration")
+                                                    opener(page: "calibration", title: String(dropletLocalized: "Calibration"))
                                                 } else {
                                                     showingWizard = true
                                                 }
                                             }
-                                            .buttonStyle(.borderedProminent)
-                                            .controlSize(.regular)
+                                            .dropletSettingsButton(prominent: true)
                                             .padding(.top, 2)
                                         }
                                         .padding(.vertical, 14)
@@ -120,7 +128,7 @@ struct ThumpSettingsPane: View {
                             Circle()
                                 .fill(Color.secondary.opacity(0.4))
                                 .frame(width: 8, height: 8)
-                            Text("Thump is stopped.")
+                            DropletText("Thump is stopped.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -130,39 +138,35 @@ struct ThumpSettingsPane: View {
             }
             
             if available && droplet.isListening {
-                DropletSettingsSection(header: { Text("Operating surface") }) {
+                DropletSettingsSection(header: { DropletText("Operating surface") }) {
                     DropletSettingsCard {
                         let rawProfile = droplet.host?.preferences.value(forKey: "thump.surfaceProfile", default: ThumpSurfaceProfile.dynamic.rawValue) ?? ThumpSurfaceProfile.dynamic.rawValue
                         let currentProfile = ThumpSurfaceProfile.from(raw: rawProfile)
 
                         DropletControlRow(
-                            title: "Surface profile",
-                            infoTip: currentProfile.summaryDescription
+                            title: String(dropletLocalized: "Surface profile"),
+                            infoTip: currentProfile.localizedSummaryDescription
                         ) {
-                            Picker("Surface profile", selection: Binding<String>(
-                                get: {
-                                    let _ = redrawCounter
-                                    return droplet.host?.preferences.value(forKey: "thump.surfaceProfile", default: ThumpSurfaceProfile.dynamic.rawValue) ?? ThumpSurfaceProfile.dynamic.rawValue
-                                },
-                                set: { (newRaw: String) in
-                                    droplet.host?.preferences.setValue(newRaw, forKey: "thump.surfaceProfile")
-                                    let newProfile = ThumpSurfaceProfile.from(raw: newRaw)
-                                    let hasCal = droplet.host?.preferences.value(forKey: "thump.hasCalibrated", default: false) ?? false
-                                    if !hasCal {
-                                        droplet.host?.preferences.setValue(newProfile.defaultThreshold, forKey: "thump.accelThreshold")
-                                        droplet.host?.preferences.setValue(newProfile.defaultGroupingWindow, forKey: "thump.groupingWindow")
-                                        droplet.host?.preferences.setValue(newProfile.defaultCooldown, forKey: "thump.cooldown")
-                                    }
-                                    redrawCounter += 1
-                                }
-                            )) {
+                            HStack(spacing: DroppySpacing.sm) {
                                 ForEach(ThumpSurfaceProfile.allCases) { profile in
-                                    Label(profile.displayName, systemImage: profile.iconName).tag(profile.rawValue)
+                                    DropletSettingsPickerTile(
+                                        title: profile.localizedShortDisplayName,
+                                        isSelected: currentProfile == profile,
+                                        isDense: true
+                                    ) {
+                                        droplet.setSurfaceProfile(profile)
+                                        redrawCounter += 1
+                                    } thumbnail: {
+                                        ZStack {
+                                            AdaptiveColors.overlayAuto(currentProfile == profile ? 0.14 : 0.06)
+                                            Image(systemName: profile.iconName)
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundStyle(currentProfile == profile ? Color.accentColor : AdaptiveColors.primaryTextAuto)
+                                        }
+                                    }
+                                    .help(profile.localizedDisplayName)
                                 }
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .fixedSize()
                         }
 
                         DropletSettingsDivider()
@@ -181,8 +185,8 @@ struct ThumpSettingsPane: View {
                         )
 
                         DropletControlRow(
-                            title: "Tap sensitivity",
-                            infoTip: "Adjusts the physical knock force required. Higher values make Thump respond to lighter taps, while lower values require firmer knocks."
+                            title: String(dropletLocalized: "Tap sensitivity"),
+                            infoTip: String(dropletLocalized: "Adjusts the physical knock force required. Higher values make Thump respond to lighter taps, while lower values require firmer knocks.")
                         ) {
                             HStack(spacing: 10) {
                                 Slider(
@@ -200,11 +204,11 @@ struct ThumpSettingsPane: View {
                 }
 
                 if hasCalibrated {
-                    DropletSettingsSection(header: { Text("Calibration Wizard") }) {
+                    DropletSettingsSection(header: { DropletText("Calibration Wizard") }) {
                         DropletSettingsCard {
                             DropletSettingsPageLink(
-                                "Recalibrate tap sensor",
-                                subtitle: "Calibrated for this Mac. Tap to recalibrate force and rhythm.",
+                                String(dropletLocalized: "Recalibrate tap sensor"),
+                                subtitle: String(dropletLocalized: "Calibrated for this Mac. Tap to recalibrate force and rhythm."),
                                 page: "calibration"
                             ) {
                                 ThumpWizardIcon()
@@ -213,22 +217,25 @@ struct ThumpSettingsPane: View {
                             DropletSettingsDivider()
 
                             DropletControlRow(
-                                title: "Reset calibration",
-                                infoTip: "Restores standard sensor thresholds and dynamic profile."
+                                title: String(dropletLocalized: "Reset calibration"),
+                                infoTip: String(dropletLocalized: "Restores standard sensor thresholds and dynamic profile.")
                             ) {
-                                Button("Reset", role: .destructive) {
-                                    let confirmed = DropletConfirmationDialog.present(
-                                        title: "Reset Sensor Calibration?",
-                                        message: "This will remove your custom calibration and restore default thresholds.",
-                                        confirmTitle: "Reset Calibration",
-                                        symbol: "arrow.counterclockwise"
-                                    )
-                                    if confirmed {
-                                        droplet.host?.preferences.setValue(false, forKey: "thump.hasCalibrated")
-                                        droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.accelThreshold")
-                                        droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.groupingWindow")
-                                        droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.cooldown")
-                                        redrawCounter += 1
+                                Button(String(dropletLocalized: "Reset"), role: .destructive) {
+                                    Task { @MainActor in
+                                        let confirmed = await DropletConfirmationDialog.confirm(
+                                            title: String(dropletLocalized: "Reset Sensor Calibration?"),
+                                            message: String(dropletLocalized: "This will remove your custom calibration and restore default thresholds."),
+                                            confirmTitle: String(dropletLocalized: "Reset Calibration"),
+                                            symbol: "arrow.counterclockwise",
+                                            isDestructive: true
+                                        )
+                                        if confirmed {
+                                            droplet.host?.preferences.setValue(false, forKey: "thump.hasCalibrated")
+                                            droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.accelThreshold")
+                                            droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.groupingWindow")
+                                            droplet.host?.preferences.setValue(nil as Double?, forKey: "thump.cooldown")
+                                            redrawCounter += 1
+                                        }
                                     }
                                 }
                             }
@@ -237,36 +244,42 @@ struct ThumpSettingsPane: View {
                 }
             }
             
-            DropletSettingsSection(header: { Text("Actions") }) {
+            DropletSettingsSection(header: { DropletText("Actions") }) {
                 DropletSettingsCard {
                     if let host = droplet.host {
                         if !available {
-                            Text("Actions cannot trigger on this Mac because hardware motion sensors are unavailable.")
+                            DropletText("Actions cannot trigger on this Mac because hardware motion sensors are unavailable.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .padding(.vertical, DroppySpacing.xs)
                         } else {
-                            ActionConfigRow(host: host, taps: 2, title: "Double tap", globalRedraw: $redrawCounter)
-                            ActionConfigRow(host: host, taps: 3, title: "Triple tap", globalRedraw: $redrawCounter)
-                            ActionConfigRow(host: host, taps: 4, title: "Quad tap", globalRedraw: $redrawCounter)
+                            ActionConfigRow(host: host, taps: 2, title: String(dropletLocalized: "Double tap"), globalRedraw: $redrawCounter) {
+                                droplet.refreshPublishedSnapshots()
+                            }
+                            ActionConfigRow(host: host, taps: 3, title: String(dropletLocalized: "Triple tap"), globalRedraw: $redrawCounter) {
+                                droplet.refreshPublishedSnapshots()
+                            }
+                            ActionConfigRow(host: host, taps: 4, title: String(dropletLocalized: "Quad tap"), globalRedraw: $redrawCounter) {
+                                droplet.refreshPublishedSnapshots()
+                            }
                         }
                     }
                 }
             }
 
-            DropletSettingsSection(header: { Text("Diagnostics") }) {
+            DropletSettingsSection(header: { DropletText("Diagnostics") }) {
                 DropletSettingsCard {
                     DropletControlRow(
-                        title: "Export diagnostic logs",
-                        infoTip: "Generates a compressed archive containing Thump sensor, impulse, and action logs."
+                        title: String(dropletLocalized: "Export diagnostic logs"),
+                        infoTip: String(dropletLocalized: "Generates a compressed archive containing Thump sensor, impulse, and action logs.")
                     ) {
                         HStack(spacing: 8) {
-                            Button(isExportingLogs ? "Exporting…" : "Export…") {
+                            Button(isExportingLogs ? String(dropletLocalized: "Exporting…") : String(dropletLocalized: "Export…")) {
                                 exportLogs()
                             }
                             .disabled(isExportingLogs)
 
-                            Button("Reveal") {
+                            Button(String(dropletLocalized: "Reveal")) {
                                 ThumpLogExporter.showLogsInFinder()
                             }
                         }
@@ -274,13 +287,13 @@ struct ThumpSettingsPane: View {
                 }
             }
             
-            DropletSettingsSection(header: { Text("Credits") }) {
+            DropletSettingsSection(header: { DropletText("Credits") }) {
                 DropletSettingsCard {
                     DropletControlRow(
-                        title: "Based on nocnoc by rayinclay",
-                        infoTip: "Thump references Apple Silicon SPU accelerometer hardware parameters from nocnoc."
+                        title: String(dropletLocalized: "Based on nocnoc by rayinclay"),
+                        infoTip: String(dropletLocalized: "Thump references Apple Silicon SPU accelerometer hardware parameters from nocnoc.")
                     ) {
-                        Button("License") {
+                        Button(String(dropletLocalized: "License")) {
                             ThumpLinks.openAcknowledgements()
                         }
                     }
@@ -314,7 +327,7 @@ struct ThumpSettingsPane: View {
                 let tempZipURL = try await ThumpLogExporter.exportLogs()
 
                 let panel = NSSavePanel()
-                panel.title = "Export Thump Logs"
+                panel.title = String(dropletLocalized: "Export Thump Logs")
                 panel.nameFieldStringValue = tempZipURL.lastPathComponent
                 panel.allowedContentTypes = [.zip]
                 panel.canCreateDirectories = true
@@ -322,21 +335,38 @@ struct ThumpSettingsPane: View {
                 NSApp.activate(ignoringOtherApps: true)
 
                 panel.begin { response in
-                    defer {
+                    guard response == .OK, let destinationURL = panel.url else {
                         try? FileManager.default.removeItem(at: tempZipURL)
                         self.isExportingLogs = false
+                        return
                     }
 
-                    guard response == .OK, let destinationURL = panel.url else { return }
+                    let stagingURL = destinationURL
+                        .deletingLastPathComponent()
+                        .appendingPathComponent(".thump-export-\(UUID().uuidString.prefix(8)).tmp")
 
-                    do {
+                    Task.detached(priority: .utility) {
                         let fileManager = FileManager.default
-                        if fileManager.fileExists(atPath: destinationURL.path) {
-                            try fileManager.removeItem(at: destinationURL)
+                        defer {
+                            try? fileManager.removeItem(at: tempZipURL)
+                            if fileManager.fileExists(atPath: stagingURL.path) {
+                                try? fileManager.removeItem(at: stagingURL)
+                            }
+                            Task { @MainActor in
+                                self.isExportingLogs = false
+                            }
                         }
-                        try fileManager.copyItem(at: tempZipURL, to: destinationURL)
-                    } catch {
-                        ThumpLogger.error("Failed to export logs: \(error.localizedDescription)")
+
+                        do {
+                            try fileManager.copyItem(at: tempZipURL, to: stagingURL)
+                            if fileManager.fileExists(atPath: destinationURL.path) {
+                                _ = try fileManager.replaceItemAt(destinationURL, withItemAt: stagingURL)
+                            } else {
+                                try fileManager.moveItem(at: stagingURL, to: destinationURL)
+                            }
+                        } catch {
+                            ThumpLogger.error("Failed to export logs: \(error.localizedDescription)")
+                        }
                     }
                 }
             } catch {
@@ -352,62 +382,66 @@ struct ActionConfigRow: View {
     let taps: Int
     let title: String
     @Binding var globalRedraw: Int
+    var onChanged: () -> Void = {}
     
     @ViewBuilder
     var body: some View {
         let _ = globalRedraw
-        DropletControlRow(title: title, icon: "hand.tap") {
-            Picker("", selection: Binding(
-                get: {
-                    let raw = host.preferences.value(forKey: "thump.actionType.\(taps)", default: ThumpActionType.none.rawValue)
-                    return ThumpActionType(rawValue: raw)?.rawValue ?? ThumpActionType.none.rawValue
-                },
-                set: { new in
-                    if new != ThumpActionType.none.rawValue {
-                        for other in 2...4 {
-                            if other != taps {
-                                if host.preferences.value(forKey: "thump.actionType.\(other)", default: ThumpActionType.none.rawValue) == new {
-                                    host.preferences.setValue(ThumpActionType.none.rawValue, forKey: "thump.actionType.\(other)")
+        DropletControlRow(title: title) {
+            DropletLiquidMenuPicker(
+                title,
+                selection: Binding(
+                    get: {
+                        let raw = host.preferences.value(forKey: "thump.actionType.\(taps)", default: ThumpActionType.none.rawValue)
+                        return ThumpActionType(rawValue: raw)?.rawValue ?? ThumpActionType.none.rawValue
+                    },
+                    set: { new in
+                        if new != ThumpActionType.none.rawValue {
+                            for other in 2...4 {
+                                if other != taps {
+                                    if host.preferences.value(forKey: "thump.actionType.\(other)", default: ThumpActionType.none.rawValue) == new {
+                                        host.preferences.setValue(ThumpActionType.none.rawValue, forKey: "thump.actionType.\(other)")
+                                    }
                                 }
                             }
                         }
+                        host.preferences.setValue(new, forKey: "thump.actionType.\(taps)")
+                        globalRedraw += 1
+                        onChanged()
+                        requestPermission(for: new)
                     }
-                    host.preferences.setValue(new, forKey: "thump.actionType.\(taps)")
-                    globalRedraw += 1
-                    requestPermission(for: new)
+                ),
+                options: ThumpActionType.allCases.map { type in
+                    SettingsPickerOption(id: type.rawValue, title: type.localizedTitle, icon: type.iconName)
                 }
-            )) {
-                ForEach(ThumpActionType.allCases) { type in
-                    Label(type.rawValue, systemImage: type.iconName).tag(type.rawValue)
-                }
-            }
+            )
         }
         
         let rawActionType = host.preferences.value(forKey: "thump.actionType.\(taps)", default: ThumpActionType.none.rawValue)
         let actionType = ThumpActionType(rawValue: rawActionType)?.rawValue ?? ThumpActionType.none.rawValue
         if actionType == ThumpActionType.appleScript.rawValue || actionType == ThumpActionType.shellCommand.rawValue {
-            DropletControlRow(title: "Command / script", icon: actionType == ThumpActionType.appleScript.rawValue ? "applescript" : "terminal") {
+            DropletControlRow(title: String(dropletLocalized: "Command / script")) {
                 TextField("", text: Binding(
                     get: { host.preferences.value(forKey: "thump.actionPayload.\(taps)", default: "") },
                     set: { host.preferences.setValue($0, forKey: "thump.actionPayload.\(taps)") }
-                ), prompt: Text("Enter script..."), axis: .vertical)
+                ), prompt: Text(String(dropletLocalized: "Enter script...")), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...5)
             }
         } else if actionType == ThumpActionType.runShortcut.rawValue {
-            DropletControlRow(title: "Shortcut name", icon: "square.2.layers.3d") {
+            DropletControlRow(title: String(dropletLocalized: "Shortcut name")) {
                 TextField("", text: Binding(
                     get: { host.preferences.value(forKey: "thump.actionPayload.\(taps)", default: "") },
                     set: { host.preferences.setValue($0, forKey: "thump.actionPayload.\(taps)") }
-                ), prompt: Text("Enter name..."))
+                ), prompt: Text(String(dropletLocalized: "Enter name...")))
                     .textFieldStyle(.roundedBorder)
             }
         } else if actionType == ThumpActionType.launchApp.rawValue {
-            DropletControlRow(title: "App name", icon: "arrow.up.forward.app") {
+            DropletControlRow(title: String(dropletLocalized: "App name")) {
                 TextField("", text: Binding(
                     get: { host.preferences.value(forKey: "thump.actionPayload.\(taps)", default: "") },
                     set: { host.preferences.setValue($0, forKey: "thump.actionPayload.\(taps)") }
-                ), prompt: Text("e.g. Spotify"))
+                ), prompt: Text(String(dropletLocalized: "e.g. Spotify")))
                     .textFieldStyle(.roundedBorder)
             }
         }

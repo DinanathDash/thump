@@ -19,7 +19,13 @@ Built as a beautiful Droplet for [Droppy](https://getdroppy.app), Thump sits per
   - Take instant Screenshots (with native shutter sounds!)
   - Native Media Controls (Play/Pause, Volume, Mute)
   - Native Screen Brightness Controls
-- **Beautiful HUD:** Shows a live Dynamic Island / Notch Wing HUD confirming exactly how many taps were registered and which action was fired.
+- **Shelf Widget & Context Menu:** Uses Droppy's shelf widget scaffold with a compact Start/Stop button when solo and right-click actions for Start/Stop, Recalibrate, and Open Settings when paired.
+- **Command Center Integration:** Toggle tap detection from a `1x1` / `2x1` Command Center tile or compact island slot, view a detail popover to switch surface profiles or test tap actions, and see live listening status in the menu bar.
+- **Thunderstorm Launcher:** Use root commands or `/thump` to toggle listening, trigger configured double/triple/quad tap actions, or jump straight to calibration or settings.
+- **Companion Widget:** Publishes live listening status, active surface profile (or last tap), and quick actions to Droppy for iPhone.
+- **Modern Settings UI:** Includes a hero status header, visual surface profile picker tiles (Dynamic, Desk, Lap), Liquid Menu action pickers, and modal-free confirmation dialogs.
+- **Localized:** Ships a 28-language `Localizable.xcstrings` matching Droppy (`af`, `ar`, `cs`, `da`, `de`, `el`, `en`, `es`, `fi`, `fr`, `hi`, `hu`, `id`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh-Hans`, `zh-Hant`).
+- **Beautiful HUD:** Shows a live Dynamic Island / Notch Wing HUD strip confirming which action was fired.
 
 ## Installation
 
@@ -39,8 +45,18 @@ If you'd like to test Thump locally before it's officially approved on the Dropp
 ## Requirements
 
 - macOS 26.0 or newer
-- Droppy 15.3.0 or newer
+- Droppy 17.0.0 or newer (DroppyKit 1.36.0+)
 - A MacBook with a built-in accelerometer
+
+## Permissions & Automation
+
+- **Apple Events (`apple-events`):** Uses `/usr/bin/osascript` to drive **System Events** for the built-in Lock Screen action (`Ctrl+Cmd+Q`), and to execute any custom AppleScript you assign to a tap sequence. Because droplets run inside Droppy, macOS prompts for Automation permission under Droppy.
+- **Accessibility (`accessibility`):** Posts system media and brightness key events for Play/Pause, Volume, Mute, and Brightness actions.
+- **Screen Capture (`screen-capture`):** Saves a PNG screenshot to your Desktop via `/usr/sbin/screencapture` when a tap sequence is set to Screenshot.
+- **HUD (`hud`):** Displays a brief confirmation HUD when a tap sequence triggers an action.
+- **Command Center (`command-center`):** Adds a Thump listening toggle tile, detail popover, and menu bar status readout to Command Center.
+- **Thunderstorm (`thunderstorm`):** Adds quick commands and the `/thump` scope to Thunderstorm.
+- **Companion Widgets (`companion-widgets`):** Publishes Thump listening status and quick actions to Droppy for iPhone.
 
 ## Notices
 

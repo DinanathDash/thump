@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import DroppyKit
@@ -143,6 +144,7 @@ struct DetectorTests {
         let runner = ThumpActionRunner(host: host)
         let detector = ThumpDetector(host: host, actionRunner: runner)
 
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         detector.beginVisualization()
         detector.beginVisualization()
         #expect(detector.isVisualizationActive == true)

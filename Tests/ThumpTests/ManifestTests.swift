@@ -33,9 +33,8 @@ struct ManifestTests {
         let json = try manifestJSON()
         #expect(json["id"] as? String == "thump")
         #expect(json["name"] as? String == "Thump")
-        #expect(json["version"] as? String == "1.0.1")
-        #expect(json["minMacOS"] as? String == "26.0")
-        #expect(json["minAppVersion"] as? String == "16.0.1")
+        #expect(json["version"] as? String == "1.1.0")
+        #expect(json["minAppVersion"] as? String == "17.0.0")
     }
 
     @Test("droplet.json requests required capabilities for tap actions")
@@ -60,7 +59,7 @@ struct ManifestTests {
         let json = try manifestJSON()
         let kit = json["kit"] as? [String: Any]
         #expect(kit?["abi"] as? Int == 1)
-        #expect(kit?["minAPI"] as? String == "1.23.0")
+        #expect(kit?["minAPI"] as? String == "1.36.0")
     }
 
     @Test("droplet.json contains relevant search keywords")
@@ -91,7 +90,7 @@ struct ManifestTests {
         #expect(desc?.id == ThumpDroplet.widgetID)
         #expect(desc?.title == "Thump")
         #expect(desc?.systemImage == "hand.tap.fill")
-        #expect(desc?.layoutTraits.preferredSoloWidth == 380)
-        #expect(desc?.layoutTraits.preferredPairedWidth == 190)
+        #expect(desc?.layoutTraits.preferredSoloWidth == 415)
+        #expect(desc?.layoutTraits.preferredPairedWidth == 200)
     }
 }

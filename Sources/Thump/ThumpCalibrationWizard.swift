@@ -89,9 +89,9 @@ final class CalibrationCollector: ObservableObject {
 
         if targetCount > 0 {
             if tapCount < targetCount {
-                feedbackNotice = "Detected \(tapCount) taps. Needed \(targetCount)."
+                feedbackNotice = String(format: String(dropletLocalized: "Detected %lld taps. Needed %lld."), tapCount, targetCount)
             } else if tapCount > targetCount {
-                feedbackNotice = "Detected \(tapCount) taps. Needed \(targetCount)."
+                feedbackNotice = String(format: String(dropletLocalized: "Detected %lld taps. Needed %lld."), tapCount, targetCount)
             } else {
                 feedbackNotice = nil
                 let trial = TapTrial(maxPeak: highestPeak, interTapIntervals: intervals)
@@ -128,9 +128,11 @@ final class CalibrationCollector: ObservableObject {
 
     var onStepCompleted: ((Int) -> Void)?
 
-    func computeSettings() -> (threshold: Double, groupingWindow: Double, cooldown: Double) {
+    func finalizePendingTrial() {
         finalizeTrial()
+    }
 
+    func computeSettings() -> (threshold: Double, groupingWindow: Double, cooldown: Double) {
         let allTrials = doubleTapTrials + tripleTapTrials + quadTapTrials
         let peaks = allTrials.map(\.maxPeak)
         let averagePeak = peaks.isEmpty ? 0.05 : peaks.reduce(0, +) / Double(peaks.count)
@@ -163,6 +165,7 @@ public struct ThumpCalibrationWizard: View {
 
     @StateObject private var collector = CalibrationCollector()
     @State private var step: Int = 1
+    @State private var advanceTask: Task<Void, Never>?
 
     public init(detector: ThumpDetector) {
         self.detector = detector
@@ -170,26 +173,26 @@ public struct ThumpCalibrationWizard: View {
 
     public var body: some View {
         DropletSettingsPage {
-            DropletSettingsSection(header: { Text("Wizard step \(step) of 4") }) {
+            DropletSettingsSection(header: { Text(String(format: String(dropletLocalized: "Wizard step %lld of 4"), step)) }) {
                 DropletSettingsCard {
                     if step == 1 {
                         calibrationStepView(
-                            title: "Double taps",
-                            subtitle: "Tap twice quickly on the palm rest (left or right side).\nRepeat 3 times to measure force and speed.",
+                            title: String(dropletLocalized: "Double taps"),
+                            subtitle: String(dropletLocalized: "Tap twice quickly on the palm rest (left or right side).\nRepeat 3 times to measure force and speed."),
                             collected: collector.doubleTapTrials.count,
                             required: 3
                         )
                     } else if step == 2 {
                         calibrationStepView(
-                            title: "Triple taps",
-                            subtitle: "Tap three times quickly on either palm rest.\nRepeat 3 times to refine cadence.",
+                            title: String(dropletLocalized: "Triple taps"),
+                            subtitle: String(dropletLocalized: "Tap three times quickly on either palm rest.\nRepeat 3 times to refine cadence."),
                             collected: collector.tripleTapTrials.count,
                             required: 3
                         )
                     } else if step == 3 {
                         calibrationStepView(
-                            title: "Quad taps",
-                            subtitle: "Tap four times quickly on either palm rest.\nRepeat 3 times to finalize profile.",
+                            title: String(dropletLocalized: "Quad taps"),
+                            subtitle: String(dropletLocalized: "Tap four times quickly on either palm rest.\nRepeat 3 times to finalize profile."),
                             collected: collector.quadTapTrials.count,
                             required: 3
                         )
@@ -200,29 +203,36 @@ public struct ThumpCalibrationWizard: View {
                     // Navigation Controls
                     HStack {
                         if step > 1 {
-                            Button("Back") {
+                            Button(String(dropletLocalized: "Back")) {
+                                advanceTask?.cancel()
+                                advanceTask = nil
                                 withAnimation {
                                     step -= 1
                                     collector.setStep(step)
                                 }
                             }
-                            .buttonStyle(.bordered)
                         }
 
                         if step < 4 {
-                            Button("Reset step") {
+                            Button(String(dropletLocalized: "Reset step")) {
+                                advanceTask?.cancel()
+                                advanceTask = nil
                                 withAnimation {
                                     collector.resetCurrentStep()
                                 }
                             }
-                            .buttonStyle(.bordered)
                         }
 
                         Spacer()
 
                         if step < 4 {
-                            Button("Next") {
+                            Button(String(dropletLocalized: "Next")) {
+                                advanceTask?.cancel()
+                                advanceTask = nil
                                 withAnimation {
+                                    if step == 3 {
+                                        collector.finalizePendingTrial()
+                                    }
                                     step += 1
                                     collector.setStep(step)
                                     if step == 4 {
@@ -230,14 +240,14 @@ public struct ThumpCalibrationWizard: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .dropletSettingsButton(prominent: true)
                             .disabled(!canAdvance)
                         } else {
-                            Button("Save configuration") {
+                            Button(String(dropletLocalized: "Save configuration")) {
                                 saveConfiguration()
                                 detector.host.workspace.goBackInSettings()
                             }
-                            .buttonStyle(.borderedProminent)
+                            .dropletSettingsButton(prominent: true)
                         }
                     }
                     .padding(.top, DroppySpacing.lg)
@@ -251,15 +261,21 @@ public struct ThumpCalibrationWizard: View {
 
             collector.onStepCompleted = { completedPhase in
                 guard step == completedPhase && step < 4 else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    guard step == completedPhase && step < 4 else { return }
+                advanceTask?.cancel()
+                advanceTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    guard !Task.isCancelled, step == completedPhase, step < 4 else { return }
                     withAnimation {
+                        if step == 3 {
+                            collector.finalizePendingTrial()
+                        }
                         step += 1
                         collector.setStep(step)
                         if step == 4 {
                             applyComputedSettings()
                         }
                     }
+                    advanceTask = nil
                 }
             }
 
@@ -270,6 +286,8 @@ public struct ThumpCalibrationWizard: View {
             }
         }
         .onDisappear {
+            advanceTask?.cancel()
+            advanceTask = nil
             collector.onStepCompleted = nil
             detector.isSuppressingActions = false
             detector.overrideThreshold = nil
@@ -297,7 +315,7 @@ public struct ThumpCalibrationWizard: View {
 
             // Live Graph
             VStack(alignment: .leading, spacing: DroppySpacing.sm) {
-                Text("Sensor output")
+                DropletText("Sensor output")
                     .font(.caption)
                     .foregroundStyle(AdaptiveColors.secondaryTextAuto)
 
@@ -334,24 +352,24 @@ public struct ThumpCalibrationWizard: View {
                 .font(.system(size: 40))
                 .foregroundStyle(AdaptiveColors.selectionBlueAuto)
 
-            Text("Calibration complete")
+            DropletText("Calibration complete")
                 .font(.title2.bold())
 
-            Text("Your custom profile has been generated. Try tapping now to verify that your taps are reliably recognized.")
+            DropletText("Your custom profile has been generated. Try tapping now to verify that your taps are reliably recognized.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(AdaptiveColors.secondaryTextAuto)
 
             DropletSettingsCard {
                 let computed = collector.computeSettings()
-                DropletControlRow(title: "Threshold", icon: "hammer") {
+                DropletControlRow(title: String(dropletLocalized: "Threshold")) {
                     Text(String(format: "%.2f", computed.threshold))
                         .foregroundStyle(.secondary)
                 }
-                DropletControlRow(title: "Window", icon: "clock") {
+                DropletControlRow(title: String(dropletLocalized: "Window")) {
                     Text(String(format: "%.2f s", computed.groupingWindow))
                         .foregroundStyle(.secondary)
                 }
-                DropletControlRow(title: "Cooldown", icon: "hourglass") {
+                DropletControlRow(title: String(dropletLocalized: "Cooldown")) {
                     Text(String(format: "%.2f s", computed.cooldown))
                         .foregroundStyle(.secondary)
                 }

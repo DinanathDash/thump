@@ -20,6 +20,33 @@ public enum ThumpActionType: String, CaseIterable, Identifiable, Sendable {
     
     public var id: String { rawValue }
 
+    public var localizedTitle: String {
+        String(dropletLocalized: rawValue)
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .none: return "Off"
+        case .launchApp: return "App"
+        case .runShortcut: return "Shortcut"
+        case .appleScript: return "Script"
+        case .shellCommand: return "Shell"
+        case .lockScreen: return "Lock"
+        case .toggleMenuBar: return "Menu bar"
+        case .screenshot: return "Shot"
+        case .playPause: return "Play/Pause"
+        case .volumeUp: return "Vol +"
+        case .volumeDown: return "Vol −"
+        case .muteUnmute: return "Mute"
+        case .brightnessUp: return "Bright +"
+        case .brightnessDown: return "Bright −"
+        }
+    }
+
+    public var localizedShortLabel: String {
+        String(dropletLocalized: shortLabel)
+    }
+
     public var iconName: String {
         switch self {
         case .none:
@@ -64,8 +91,91 @@ public final class ThumpActionRunner {
     public var menuBarToggler: (() -> Void)?
     public var screenshotTaker: (() -> Void)?
 
+    private final class ProcessRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [UUID: (process: Process, timeoutWorkItem: DispatchWorkItem)] = [:]
+        private var isShutDown = false
+
+        @discardableResult
+        func insert(id: UUID, process: Process, timeoutWorkItem: DispatchWorkItem) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !isShutDown else { return false }
+            entries[id] = (process, timeoutWorkItem)
+            return true
+        }
+
+        @discardableResult
+        func remove(id: UUID) -> (process: Process, timeoutWorkItem: DispatchWorkItem)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries.removeValue(forKey: id)
+        }
+
+        func drainAll(shuttingDown: Bool = false) -> [(process: Process, timeoutWorkItem: DispatchWorkItem)] {
+            lock.lock()
+            defer { lock.unlock() }
+            if shuttingDown {
+                isShutDown = true
+            }
+            let all = Array(entries.values)
+            entries.removeAll()
+            return all
+        }
+    }
+
+    private final class BoundedBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        private let limit: Int
+
+        init(limit: Int = 8192) {
+            self.limit = limit
+        }
+
+        func append(_ chunk: Data) {
+            guard !chunk.isEmpty else { return }
+            lock.lock()
+            if data.count < limit {
+                let remaining = limit - data.count
+                data.append(chunk.prefix(remaining))
+            }
+            lock.unlock()
+        }
+
+        func text() -> String {
+            lock.lock()
+            let snapshot = data
+            lock.unlock()
+            return String(data: snapshot, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+    }
+
+    private let processRegistry = ProcessRegistry()
+
     public init(host: DropletHost) {
         self.host = host
+    }
+
+    deinit {
+        terminateAllProcesses()
+    }
+
+    public nonisolated func terminateAllProcesses() {
+        for entry in processRegistry.drainAll(shuttingDown: true) {
+            entry.timeoutWorkItem.cancel()
+            Self.forceTerminate(entry.process)
+        }
+    }
+
+    private nonisolated static func forceTerminate(_ process: Process) {
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+            guard process.isRunning, pid > 0 else { return }
+            kill(pid, SIGKILL)
+        }
     }
     
     public func executeAction(forTaps taps: Int) -> String? {
@@ -204,41 +314,89 @@ public final class ThumpActionRunner {
     
     private func runProcess(executable: String, arguments: [String], timeout: TimeInterval = 5.0) {
         guard !executable.isEmpty else { return }
-        // droppykit-lint: allow process: actions execute with a 5s deadline and termination handler
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        
-        let errorPipe = Pipe()
-        let outputPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = outputPipe
-        
-        do {
-            try process.run()
-            ThumpLogger.log("[PROCESS] Started process: \(executable) with \(arguments.count) argument(s)")
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak process] in
-                guard let process = process else { return }
-                if process.isRunning {
-                    process.terminate()
-                    ThumpLogger.log("[ERROR] Process \(executable) timed out after \(timeout)s")
-                    Task { @MainActor in
-                        self.host.log.error("Process \(executable) timed out and was terminated.")
-                    }
+        let registry = processRegistry
+        let processID = UUID()
+        let logHost = host
+
+        // Launch each action on an independent background thread so one slow or
+        // hung command never blocks the UI or unrelated tap actions.
+        DispatchQueue.global(qos: .userInitiated).async {
+            // droppykit-lint: allow process: actions execute with a 5s deadline and termination handler
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = arguments
+
+            let errorPipe = Pipe()
+            let outputPipe = Pipe()
+            let errorBuffer = BoundedBuffer(limit: 8192)
+            process.standardError = errorPipe
+            process.standardOutput = outputPipe
+
+            // Drain both pipes asynchronously to prevent >64KB buffer deadlocks and bound memory.
+            outputPipe.fileHandleForReading.readabilityHandler = { handle in
+                if handle.availableData.isEmpty {
+                    handle.readabilityHandler = nil
                 }
             }
+            errorPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                } else {
+                    errorBuffer.append(chunk)
+                }
+            }
+
+            let cleanupPipes: @Sendable () -> Void = {
+                outputPipe.fileHandleForReading.readabilityHandler = nil
+                errorPipe.fileHandleForReading.readabilityHandler = nil
+                try? outputPipe.fileHandleForReading.close()
+                try? errorPipe.fileHandleForReading.close()
+            }
+
+            let timeoutWorkItem = DispatchWorkItem { [weak process] in
+                guard let process else { return }
+                _ = registry.remove(id: processID)
+                guard process.isRunning else { return }
+                ThumpLogger.log("[ERROR] Process \(executable) timed out after \(timeout)s")
+                Self.forceTerminate(process)
+                Task { @MainActor in
+                    logHost.log.error("Process \(executable) timed out and was terminated.")
+                }
+            }
+
             process.terminationHandler = { proc in
-                let errData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                let errString = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let entry = registry.remove(id: processID) {
+                    entry.timeoutWorkItem.cancel()
+                }
+                cleanupPipes()
+                let errString = errorBuffer.text()
                 if proc.terminationStatus != 0 {
                     ThumpLogger.log("[ERROR] Process '\(executable)' exited with status \(proc.terminationStatus). Error: \(errString.isEmpty ? "None" : errString)")
                 } else {
                     ThumpLogger.log("[PROCESS] Process '\(executable)' completed successfully with status 0.")
                 }
             }
-        } catch {
-            ThumpLogger.log("[ERROR] Failed to launch process \(executable): \(error.localizedDescription)")
-            host.log.error("Process execution error: \(error.localizedDescription)")
+
+            guard registry.insert(id: processID, process: process, timeoutWorkItem: timeoutWorkItem) else {
+                timeoutWorkItem.cancel()
+                cleanupPipes()
+                return
+            }
+
+            do {
+                try process.run()
+                ThumpLogger.log("[PROCESS] Started process: \(executable) with \(arguments.count) argument(s)")
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem)
+            } catch {
+                _ = registry.remove(id: processID)
+                timeoutWorkItem.cancel()
+                cleanupPipes()
+                ThumpLogger.log("[ERROR] Failed to launch process \(executable): \(error.localizedDescription)")
+                Task { @MainActor in
+                    logHost.log.error("Process execution error: \(error.localizedDescription)")
+                }
+            }
         }
     }
     
